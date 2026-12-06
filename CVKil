@@ -1,0 +1,458 @@
+-- Name: CVKil (All Seas Instant Quest + Same-Island Mob Farm)
+-- Function: Auto-accepts level-matched non-boss quests across Seas 1, 2, and 3 without walking to the NPC first, stays in your current island/area, attacks nearby mobs with your equipped style/weapon, includes Anti-AFK, and repeats automatically.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local autoFarm = false
+local farmHeight = 12
+local localRadius = 420
+local moveSpeed = 190
+local lastQuestTick = 0
+local lastAttackTick = 0
+local currentTween = nil
+
+-- Anti-AFK
+LocalPlayer.Idled:Connect(function()
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new(0, 0))
+	end)
+end)
+
+-- Black & Purple UI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "CVKilGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = PlayerGui
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 240, 0, 134)
+Frame.Position = UDim2.new(0.5, -120, 0.2, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 12)
+
+local Stroke = Instance.new("UIStroke")
+Stroke.Color = Color3.fromRGB(168, 85, 247)
+Stroke.Thickness = 1.6
+Stroke.Parent = Frame
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -36, 0, 30)
+Title.Position = UDim2.new(0, 10, 0, 4)
+Title.BackgroundTransparency = 1
+Title.Text = "CVKil"
+Title.TextColor3 = Color3.fromRGB(192, 132, 252)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Frame
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 24, 0, 24)
+CloseBtn.Position = UDim2.new(1, -30, 0, 7)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(126, 34, 206)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+CloseBtn.Parent = Frame
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0.88, 0, 0, 40)
+ToggleBtn.Position = UDim2.new(0.06, 0, 0.33, 0)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
+ToggleBtn.Text = "AUTO FARM : OFF"
+ToggleBtn.TextColor3 = Color3.fromRGB(216, 180, 254)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 14
+ToggleBtn.Parent = Frame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(0.92, 0, 0, 24)
+StatusLabel.Position = UDim2.new(0.04, 0, 0.72, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Status: Idle"
+StatusLabel.TextColor3 = Color3.fromRGB(196, 181, 253)
+StatusLabel.Font = Enum.Font.GothamBold
+StatusLabel.TextSize = 11
+StatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+StatusLabel.Parent = Frame
+
+-- Non-boss quests across First, Second, and Third Sea
+local AllSeasQuests = {
+	-- First Sea
+	{ minLvl = 1,    quest = "BanditQuest1",     id = 1, mob = "Bandit" },
+	{ minLvl = 10,   quest = "JungleQuest",      id = 1, mob = "Monkey" },
+	{ minLvl = 15,   quest = "JungleQuest",      id = 2, mob = "Gorilla" },
+	{ minLvl = 30,   quest = "BuggyQuest1",      id = 1, mob = "Pirate" },
+	{ minLvl = 40,   quest = "BuggyQuest1",      id = 2, mob = "Brute" },
+	{ minLvl = 60,   quest = "DesertQuest",      id = 1, mob = "Desert Bandit" },
+	{ minLvl = 75,   quest = "DesertQuest",      id = 2, mob = "Desert Officer" },
+	{ minLvl = 90,   quest = "SnowQuest",        id = 1, mob = "Snow Bandit" },
+	{ minLvl = 100,  quest = "SnowQuest",        id = 2, mob = "Snowman" },
+	{ minLvl = 120,  quest = "MarineQuest2",     id = 1, mob = "Chief Petty Officer" },
+	{ minLvl = 150,  quest = "SkyQuest",         id = 1, mob = "Sky Bandit" },
+	{ minLvl = 175,  quest = "SkyQuest",         id = 2, mob = "Dark Master" },
+	{ minLvl = 190,  quest = "PrisonerQuest",    id = 1, mob = "Prisoner" },
+	{ minLvl = 210,  quest = "PrisonerQuest",    id = 2, mob = "Dangerous Prisoner" },
+	{ minLvl = 250,  quest = "ColosseumQuest",   id = 1, mob = "Toga Warrior" },
+	{ minLvl = 275,  quest = "ColosseumQuest",   id = 2, mob = "Gladiator" },
+	{ minLvl = 300,  quest = "MagmaQuest",       id = 1, mob = "Military Soldier" },
+	{ minLvl = 325,  quest = "MagmaQuest",       id = 2, mob = "Military Spy" },
+	{ minLvl = 375,  quest = "FishmanQuest",     id = 1, mob = "Fishman Warrior" },
+	{ minLvl = 400,  quest = "FishmanQuest",     id = 2, mob = "Fishman Commando" },
+	{ minLvl = 450,  quest = "SkyExp1Quest",     id = 1, mob = "God's Guard" },
+	{ minLvl = 475,  quest = "SkyExp1Quest",     id = 2, mob = "Shanda" },
+	{ minLvl = 525,  quest = "SkyExp2Quest",     id = 1, mob = "Royal Squad" },
+	{ minLvl = 550,  quest = "SkyExp2Quest",     id = 2, mob = "Royal Soldier" },
+	{ minLvl = 625,  quest = "FountainQuest",    id = 1, mob = "Galley Pirate" },
+	{ minLvl = 650,  quest = "FountainQuest",    id = 2, mob = "Galley Captain" },
+
+	-- Second Sea
+	{ minLvl = 700,  quest = "Area1Quest",       id = 1, mob = "Raider" },
+	{ minLvl = 725,  quest = "Area1Quest",       id = 2, mob = "Mercenary" },
+	{ minLvl = 775,  quest = "Area2Quest",       id = 1, mob = "Swan Pirate" },
+	{ minLvl = 800,  quest = "Area2Quest",       id = 2, mob = "Factory Staff" },
+	{ minLvl = 875,  quest = "MarineQuest3",     id = 1, mob = "Marine Lieutenant" },
+	{ minLvl = 900,  quest = "MarineQuest3",     id = 2, mob = "Marine Captain" },
+	{ minLvl = 950,  quest = "ZombieQuest",      id = 1, mob = "Zombie" },
+	{ minLvl = 975,  quest = "ZombieQuest",      id = 2, mob = "Vampire" },
+	{ minLvl = 1000, quest = "SnowMountainQuest",id = 1, mob = "Snow Trooper" },
+	{ minLvl = 1050, quest = "SnowMountainQuest",id = 2, mob = "Winter Warrior" },
+	{ minLvl = 1100, quest = "IceSideQuest",     id = 1, mob = "Lab Subordinate" },
+	{ minLvl = 1125, quest = "IceSideQuest",     id = 2, mob = "Horned Warrior" },
+	{ minLvl = 1150, quest = "FireSideQuest",    id = 1, mob = "Magma Ninja" },
+	{ minLvl = 1175, quest = "FireSideQuest",    id = 2, mob = "Lava Pirate" },
+	{ minLvl = 1250, quest = "ShipQuest1",       id = 1, mob = "Ship Deckhand" },
+	{ minLvl = 1275, quest = "ShipQuest1",       id = 2, mob = "Ship Engineer" },
+	{ minLvl = 1300, quest = "ShipQuest2",       id = 1, mob = "Ship Steward" },
+	{ minLvl = 1325, quest = "ShipQuest2",       id = 2, mob = "Ship Officer" },
+	{ minLvl = 1350, quest = "FrostQuest",       id = 1, mob = "Arctic Warrior" },
+	{ minLvl = 1425, quest = "ForgottenQuest",   id = 1, mob = "Sea Soldier" },
+	{ minLvl = 1450, quest = "ForgottenQuest",   id = 2, mob = "Water Fighter" },
+
+	-- Third Sea
+	{ minLvl = 1500, quest = "TushitaQuest1",    id = 1, mob = "Pirate Millionaire" },
+	{ minLvl = 1525, quest = "PortQuest",        id = 1, mob = "Pistol Billionaire" },
+	{ minLvl = 1575, quest = "AmazonQuest",      id = 1, mob = "Dragon Crew Warrior" },
+	{ minLvl = 1600, quest = "AmazonQuest",      id = 2, mob = "Dragon Crew Archer" },
+	{ minLvl = 1625, quest = "AmazonQuest2",     id = 1, mob = "Female Islander" },
+	{ minLvl = 1650, quest = "AmazonQuest2",     id = 2, mob = "Giant Islander" },
+	{ minLvl = 1700, quest = "MarineTreeQuest",  id = 1, mob = "Marine Commodore" },
+	{ minLvl = 1725, quest = "MarineTreeQuest",  id = 2, mob = "Marine Rear Admiral" },
+	{ minLvl = 1775, quest = "DeepForestQuest",  id = 1, mob = "Fishman Raider" },
+	{ minLvl = 1800, quest = "DeepForestQuest",  id = 2, mob = "Fishman Captain" },
+	{ minLvl = 1825, quest = "DeepForestQuest2", id = 1, mob = "Forest Pirate" },
+	{ minLvl = 1850, quest = "DeepForestQuest2", id = 2, mob = "Mythological Pirate" },
+	{ minLvl = 1900, quest = "DeepForestQuest3", id = 1, mob = "Jungle Pirate" },
+	{ minLvl = 1925, quest = "DeepForestQuest3", id = 2, mob = "Musketeer Pirate" },
+	{ minLvl = 1975, quest = "HauntedQuest1",    id = 1, mob = "Reborn Skeleton" },
+	{ minLvl = 2000, quest = "HauntedQuest1",    id = 2, mob = "Living Zombie" },
+	{ minLvl = 2025, quest = "HauntedQuest2",    id = 1, mob = "Demonic Soul" },
+	{ minLvl = 2050, quest = "HauntedQuest2",    id = 2, mob = "Posessed Mummy" },
+	{ minLvl = 2075, quest = "NutsIslandQuest",  id = 1, mob = "Peanut Scout" },
+	{ minLvl = 2100, quest = "NutsIslandQuest",  id = 2, mob = "Peanut President" },
+	{ minLvl = 2125, quest = "IceCreamQuest",    id = 1, mob = "Ice Cream Chef" },
+	{ minLvl = 2150, quest = "IceCreamQuest",    id = 2, mob = "Ice Cream Commander" },
+	{ minLvl = 2200, quest = "CakeQuest1",       id = 1, mob = "Cookie Crafter" },
+	{ minLvl = 2225, quest = "CakeQuest1",       id = 2, mob = "Cake Guard" },
+	{ minLvl = 2250, quest = "CakeQuest2",       id = 1, mob = "Baking Staff" },
+	{ minLvl = 2275, quest = "CakeQuest2",       id = 2, mob = "Head Baker" },
+	{ minLvl = 2300, quest = "ChocQuest1",       id = 1, mob = "Cocoa Warrior" },
+	{ minLvl = 2325, quest = "ChocQuest1",       id = 2, mob = "Chocolate Bar Battler" },
+	{ minLvl = 2350, quest = "ChocQuest2",       id = 1, mob = "Sweet Thief" },
+	{ minLvl = 2375, quest = "ChocQuest2",       id = 2, mob = "Candy Rebel" },
+	{ minLvl = 2400, quest = "CandyQuest1",      id = 1, mob = "Candy Pirate" },
+	{ minLvl = 2425, quest = "CandyQuest1",      id = 2, mob = "Snow Demon" },
+	{ minLvl = 2450, quest = "TikiQuest1",       id = 1, mob = "Isle Outlaw" },
+	{ minLvl = 2475, quest = "TikiQuest1",       id = 2, mob = "Island Boy" },
+	{ minLvl = 2500, quest = "TikiQuest2",       id = 1, mob = "Sun-kissed Warrior" },
+	{ minLvl = 2525, quest = "TikiQuest2",       id = 2, mob = "Isle Champion" },
+	{ minLvl = 2550, quest = "TikiQuest3",       id = 1, mob = "Serpent Hunter" },
+	{ minLvl = 2575, quest = "TikiQuest3",       id = 2, mob = "Skull Slayer" }
+}
+
+local function stopTween()
+	if currentTween then
+		currentTween:Cancel()
+		currentTween = nil
+	end
+end
+
+local function setNoclip(state)
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.CanCollide = not state
+		end
+	end
+end
+
+local function getPlayerLevel()
+	local data = LocalPlayer:FindFirstChild("Data")
+	local lvl = data and data:FindFirstChild("Level")
+	return lvl and lvl.Value or 1
+end
+
+local function isBossMob(mob)
+	local nameLower = string.lower(mob.Name)
+	if string.find(nameLower, "boss") or string.find(nameLower, "admiral") or string.find(nameLower, "warden") or string.find(nameLower, "swan") or string.find(nameLower, "shanks") or string.find(nameLower, "dough") or string.find(nameLower, "cake queen") or string.find(nameLower, "rip_indra") or string.find(nameLower, "tiki") then
+		return true
+	end
+	local hum = mob:FindFirstChildOfClass("Humanoid")
+	if hum and hum.MaxHealth >= 8000 then
+		return true
+	end
+	return false
+end
+
+local function hasActiveQuest()
+	local mainGui = PlayerGui:FindFirstChild("Main")
+	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
+	return questFrame and questFrame.Visible or false
+end
+
+local function getLevelQuest()
+	local lvl = getPlayerLevel()
+	local chosen = AllSeasQuests[1]
+	for _, q in ipairs(AllSeasQuests) do
+		if lvl >= q.minLvl then
+			chosen = q
+		end
+	end
+	return chosen
+end
+
+local function startQuestInstant()
+	local q = getLevelQuest()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local commF = remotes and remotes:FindFirstChild("CommF_")
+	if commF then
+		pcall(function()
+			commF:InvokeServer("StartQuest", q.quest, q.id)
+		end)
+	end
+
+	local npcs = workspace:FindFirstChild("NPCs")
+	if npcs then
+		for _, npc in ipairs(npcs:GetChildren()) do
+			for _, d in ipairs(npc:GetDescendants()) do
+				if d:IsA("ProximityPrompt") then
+					pcall(function() fireproximityprompt(d) end)
+				elseif d:IsA("ClickDetector") then
+					pcall(function() fireclickdetector(d) end)
+				end
+			end
+		end
+	end
+
+	local mainGui = PlayerGui:FindFirstChild("Main")
+	local dialog = mainGui and mainGui:FindFirstChild("Dialogue")
+	if dialog then
+		for _, btn in ipairs(dialog:GetDescendants()) do
+			if btn:IsA("TextButton") and btn.Visible then
+				local txt = string.lower(btn.Text)
+				if string.find(txt, "accept") or string.find(txt, "yes") or string.find(txt, "ok") or string.find(txt, "start") then
+					pcall(function() firesignal(btn.MouseButton1Click) end)
+					break
+				end
+			end
+		end
+	end
+end
+
+local function moveClose(targetCFrame)
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+
+	local dist = (hrp.Position - targetCFrame.Position).Magnitude
+	if dist <= 6 then
+		stopTween()
+		hrp.CFrame = targetCFrame
+		return
+	end
+
+	local duration = math.max(0.06, dist / moveSpeed)
+	stopTween()
+	currentTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCFrame })
+	currentTween:Play()
+end
+
+local function equipEquippedOrMelee()
+	local char = LocalPlayer.Character
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	if not char or not backpack then return end
+
+	if char:FindFirstChildOfClass("Tool") then return end
+
+	for _, tool in ipairs(backpack:GetChildren()) do
+		if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.Name == "Combat") then
+			tool.Parent = char
+			return
+		end
+	end
+
+	for _, tool in ipairs(backpack:GetChildren()) do
+		if tool:IsA("Tool") and (tool.ToolTip == "Sword" or tool.ToolTip == "Blox Fruit" or tool.ToolTip == "Gun") then
+			tool.Parent = char
+			return
+		end
+	end
+end
+
+local function hitNearbyMob()
+	if tick() - lastAttackTick < 0.14 then return end
+	lastAttackTick = tick()
+
+	local char = LocalPlayer.Character
+	if not char then return end
+
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+
+	local modules = ReplicatedStorage:FindFirstChild("Modules")
+	local net = modules and modules:FindFirstChild("Net")
+	local registerAttack = net and net:FindFirstChild("RE/RegisterAttack")
+	local registerHit = net and net:FindFirstChild("RE/RegisterHit")
+
+	if registerAttack and registerHit then
+		local targets = {}
+		local enemies = workspace:FindFirstChild("Enemies")
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+
+		if enemies and hrp then
+			for _, mob in ipairs(enemies:GetChildren()) do
+				if not isBossMob(mob) then
+					local mHrp = mob:FindFirstChild("HumanoidRootPart")
+					local mHum = mob:FindFirstChildOfClass("Humanoid")
+					if mHrp and mHum and mHum.Health > 0 and (hrp.Position - mHrp.Position).Magnitude <= 55 then
+						table.insert(targets, { mob, mHrp })
+					end
+				end
+			end
+		end
+
+		if #targets > 0 then
+			pcall(function()
+				registerAttack:FireServer(0)
+				registerHit:FireServer(targets[1][2], targets)
+			end)
+		end
+	end
+end
+
+local function getNearestMobInArea()
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not hrp or not enemies then return nil end
+
+	local closestMob = nil
+	local shortestDist = math.huge
+
+	for _, mob in ipairs(enemies:GetChildren()) do
+		if not isBossMob(mob) then
+			local mHrp = mob:FindFirstChild("HumanoidRootPart")
+			local mHum = mob:FindFirstChildOfClass("Humanoid")
+			if mHrp and mHum and mHum.Health > 0 then
+				local d = (hrp.Position - mHrp.Position).Magnitude
+				if d <= localRadius and d < shortestDist then
+					shortestDist = d
+					closestMob = mob
+				end
+			end
+		end
+	end
+
+	return closestMob
+end
+
+RunService.Heartbeat:Connect(function()
+	if not autoFarm then
+		setNoclip(false)
+		stopTween()
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
+		StatusLabel.Text = "Status: Waiting for character..."
+		return
+	end
+
+	setNoclip(true)
+	equipEquippedOrMelee()
+
+	if not hasActiveQuest() then
+		if tick() - lastQuestTick >= 0.9 then
+			lastQuestTick = tick()
+			StatusLabel.Text = "Status: Starting instant quest..."
+			startQuestInstant()
+		end
+	end
+
+	local mob = getNearestMobInArea()
+	if mob then
+		local mHrp = mob:FindFirstChild("HumanoidRootPart")
+		if mHrp then
+			StatusLabel.Text = "Attacking: " .. mob.Name
+			local hitPos = CFrame.new(mHrp.Position + Vector3.new(0, farmHeight, 0)) * CFrame.Angles(math.rad(-90), 0, 0)
+			moveClose(hitPos)
+			hitNearbyMob()
+		end
+	else
+		StatusLabel.Text = "Status: No nearby mob"
+	end
+end)
+
+local function setToggle(state)
+	autoFarm = state
+	if autoFarm then
+		ToggleBtn.Text = "AUTO FARM : ON"
+		ToggleBtn.TextColor3 = Color3.fromRGB(192, 132, 252)
+		StatusLabel.Text = "Status: Running..."
+	else
+		ToggleBtn.Text = "AUTO FARM : OFF"
+		ToggleBtn.TextColor3 = Color3.fromRGB(216, 180, 254)
+		StatusLabel.Text = "Status: Idle"
+		stopTween()
+		setNoclip(false)
+	end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	setToggle(not autoFarm)
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	setToggle(false)
+	ScreenGui:Destroy()
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	stopTween()
+end)
